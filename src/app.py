@@ -10,7 +10,12 @@ import requests
 import streamlit as st
 import streamlit.components.v1 as components
 
-from stats import RUTA_DF_TOTAL, render_estadisticas_globales
+from stats import (
+    RUTA_DF_TOTAL,
+    cargar_df_total_stats,
+    preparar_datos_estadisticas_globales,
+    render_estadisticas_globales,
+)
 
 RAWG_API_KEY = "9b76070505d8443f87525f05232d4951"
 RAWG_BASE_URL = "https://api.rawg.io/api"
@@ -645,33 +650,36 @@ def _mostrar_barra_lateral_manualmente() -> None:
     )
 
 
-def _generar_informe_pdf_estadisticas(ruta_csv: Path = RUTA_DF_TOTAL, ruta_pdf: Path = RUTA_INFORME_PDF) -> Path:
-    """
-    Genera y guarda en disco un PDF con toda la información, métricas, tablas y gráficas
-    procedentes de stats.py (sin incluir resultados filtrados de búsqueda).
-    """
-    import matplotlib
-    matplotlib.use("Agg")
+def _generar_informe_pdf_estadisticas(ruta_csv: Path, ruta_pdf: Path) -> Path:
+    """Genera un informe PDF multipágina con tablas y gráficos estadísticos globales."""
     import matplotlib.pyplot as plt
     from matplotlib.backends.backend_pdf import PdfPages
 
-    import stats as stats_mod
-
-    df_fuente = stats_mod.cargar_df_total_stats(ruta_csv)
+    df_fuente = cargar_df_total_stats(ruta_csv)
     if df_fuente.empty:
-        raise ValueError(f"No se encontraron datos en {ruta_csv} para generar el informe.")
+        raise ValueError(f"No se ha encontrado o está vacío el archivo `{ruta_csv}`.")
 
-    anio_actual = stats_mod.datetime.now().year
-    datos = stats_mod.preparar_datos_estadisticas_globales(df_fuente, anio_actual=anio_actual)
+    anio_actual = datetime.now().year
+    datos = preparar_datos_estadisticas_globales(df_fuente, anio_actual=anio_actual)
+
+    plt.rcParams["font.sans-serif"] = ["DejaVu Sans", "Arial", "sans-serif"]
+    plt.rcParams["axes.edgecolor"] = "#CBD5E1"
+    plt.rcParams["axes.linewidth"] = 0.8
+
+    color_primario = "#1B2838"
+    color_secundario = "#0078F2"
+    color_steam = "#1B2838"
+    color_epic = "#0078F2"
 
     ruta_pdf.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(suffix=".pdf", delete=False) as tmp_f:
+    with tempfile.NamedTemporaryFile(dir=ruta_pdf.parent, suffix=".pdf", delete=False) as tmp_f:
         tmp_path = Path(tmp_f.name)
 
-    def _agregar_pagina_tabla(pdf_pages: PdfPages, titulo: str, subtitulo: str, df_tab: pd.DataFrame) -> None:
+    def _agregar_pagina_tabla(pdf_pages: PdfPages, titulo: str, subtitulo: str, df_tab: pd.DataFrame | None) -> None:
         fig, ax = plt.subplots(figsize=(11.69, 8.27))
+        fig.patch.set_facecolor("white")
         ax.axis("off")
-        fig.suptitle(titulo, fontsize=14, fontweight="bold", y=0.96)
+        fig.suptitle(titulo, fontsize=14, fontweight="bold", color=color_primario, y=0.96)
         ax.text(0.0, 0.99, subtitulo, fontsize=9.5, color="#333333", transform=ax.transAxes, va="top")
 
         if df_tab is None or df_tab.empty:
@@ -691,159 +699,204 @@ def _generar_informe_pdf_estadisticas(ruta_csv: Path = RUTA_DF_TOTAL, ruta_pdf: 
             tabla.auto_set_font_size(False)
             tabla.set_fontsize(8)
             tabla.scale(1.0, 1.35)
-            for (row_idx, col_idx), cell in tabla.get_celld().items():
+            for (row_idx, _), cell in tabla.get_celld().items():
                 cell.set_edgecolor("#CCCCCC")
                 if row_idx == 0:
-                    cell.set_facecolor("#1B2838")
+                    cell.set_facecolor(color_primario)
                     cell.set_text_props(color="white", fontweight="bold")
                 elif row_idx % 2 == 0:
                     cell.set_facecolor("#F7F9FC")
 
         plt.tight_layout(rect=[0.02, 0.03, 0.98, 0.92])
-        pdf_pages.savefig(fig)
+        pdf_pages.savefig(fig, bbox_inches="tight")
         plt.close(fig)
 
-    with PdfPages(tmp_path) as pdf:
-        fig_portada, ax_p = plt.subplots(figsize=(11.69, 8.27))
-        ax_p.axis("off")
-        ax_p.text(0.5, 0.84, "Informe de Estadísticas Globales — Compra Inteligente", ha="center", va="center", fontsize=18, fontweight="bold")
-        ax_p.text(
-            0.5,
-            0.77,
-            f"Generado el {stats_mod.datetime.now().strftime('%Y-%m-%d %H:%M:%S')} | Fuente: {ruta_csv.name} | Total registros: {len(df_fuente):,}",
-            ha="center",
-            va="center",
-            fontsize=10.5,
-            color="#444444",
-        )
-        lineas_resumen = [
-            "Resumen general del catálogo (excluyendo 0 € en métricas de precio y sin año en métricas temporales):",
-            f"• Total de ofertas en catálogo: {len(df_fuente):,}",
-            f"• Títulos con precio > 0 €: {len(datos['df_precio_pos']):,}",
-            f"• Títulos en oferta: {len(datos['df_oferta']):,}",
-            f"• Títulos compartidos entre Steam y Epic: {len(datos['df_pares']):,} (comparables > 0 €: {len(datos['df_pares_precio']):,})",
-            f"• Títulos futuros (> {anio_actual}, agrupando {datos['horizonte_plus']}+): {len(datos['df_futuros']):,}",
-            f"• Géneros únicos detectados (excluyendo sin género): {len(datos['generos_disponibles']):,}",
-        ]
-        ax_p.text(0.08, 0.62, "\n".join(lineas_resumen), ha="left", va="top", fontsize=11, linespacing=1.6)
-        pdf.savefig(fig_portada)
-        plt.close(fig_portada)
-
-        _agregar_pagina_tabla(
-            pdf,
-            "Resumen General por Plataforma",
-            "Precios (> 0 €), descuentos, ahorro medio y peso sobre el catálogo total",
-            datos.get("resumen_precios"),
-        )
-
-        fig_1, (ax_1a, ax_1b) = plt.subplots(1, 2, figsize=(11.69, 8.27))
-        fig_1.suptitle("Pestaña 1 — Precios (> 0 €) y Tramos de Descuento", fontsize=14, fontweight="bold")
-
-        df_1a = datos.get("df_1a_long")
-        if df_1a is not None and not df_1a.empty:
-            piv_1a = df_1a.pivot(index="Plataforma", columns="Métrica", values="Precio (€)")
-            piv_1a.plot(kind="bar", ax=ax_1a, color=["#1B2838", "#0078F2", "#E67E22"])
-            ax_1a.set_title("Casuística 1.A: Precio medio, mediana y moda (€)")
-            ax_1a.set_ylabel("Precio (€)")
-            ax_1a.tick_params(axis="x", rotation=0)
-        else:
-            ax_1a.text(0.5, 0.5, "Sin datos de precios > 0 €", ha="center", va="center")
-
-        df_tramos = datos.get("df_tramos_dto")
-        if df_tramos is not None and not df_tramos.empty:
-            piv_1b = df_tramos.pivot_table(index="plataforma", columns="tramo_descuento", values="pct_con_dto", aggfunc="sum", fill_value=0.0)
-            piv_1b.plot(kind="bar", stacked=True, ax=ax_1b)
-            ax_1b.set_title("Casuística 1.B: % sobre títulos con descuento por tramo")
-            ax_1b.set_ylabel("% con descuento")
-            ax_1b.tick_params(axis="x", rotation=0)
-        else:
-            ax_1b.text(0.5, 0.5, "Sin datos de tramos de descuento", ha="center", va="center")
-
-        plt.tight_layout(rect=[0.02, 0.03, 0.98, 0.93])
-        pdf.savefig(fig_1)
-        plt.close(fig_1)
-
-        fig_2, (ax_2a, ax_2b) = plt.subplots(1, 2, figsize=(11.69, 8.27))
-        fig_2.suptitle("Pestaña 2 — Mismo Juego en Ambas Plataformas", fontsize=14, fontweight="bold")
-
-        df_pares_p = datos.get("df_pares_precio")
-        if df_pares_p is not None and not df_pares_p.empty:
-            ax_2a.scatter(df_pares_p["precio_epic"], df_pares_p["precio_steam"], alpha=0.5, s=14, color="#0078F2")
-            max_lim = float(max(df_pares_p["precio_steam"].quantile(0.99), df_pares_p["precio_epic"].quantile(0.99), 60.0))
-            ax_2a.plot([0, max_lim], [0, max_lim], linestyle="--", color="#E74C3C", label="Paridad")
-            ax_2a.set_xlim(0, max_lim)
-            ax_2a.set_ylim(0, max_lim)
-            ax_2a.set_xlabel("Precio en Epic (€)")
-            ax_2a.set_ylabel("Precio en Steam (€)")
-            ax_2a.set_title("Casuística 2.A: Steam vs. Epic (> 0 €)")
-            ax_2a.legend()
-        else:
-            ax_2a.text(0.5, 0.5, "Sin pares comparables", ha="center", va="center")
-
-        df_pares = datos.get("df_pares")
-        if df_pares is not None and not df_pares.empty:
-            cont_cruz = df_pares["estado_oferta_cruzada"].value_counts()
-            cont_cruz.plot(kind="barh", ax=ax_2b, color="#1B2838")
-            ax_2b.set_title("Casuística 2.B: Estado de oferta cruzada")
-            ax_2b.set_xlabel("Nº de títulos compartidos")
-        else:
-            ax_2b.text(0.5, 0.5, "Sin datos de oferta cruzada", ha="center", va="center")
-
-        plt.tight_layout(rect=[0.02, 0.03, 0.98, 0.93])
-        pdf.savefig(fig_2)
-        plt.close(fig_2)
-
-        fig_3, (ax_3a, ax_3b) = plt.subplots(1, 2, figsize=(11.69, 8.27))
-        fig_3.suptitle(f"Pestaña 3 — Juegos Futuros (> {anio_actual})", fontsize=14, fontweight="bold")
-
-        df_fut = datos.get("df_futuros")
-        if df_fut is not None and not df_fut.empty:
-            orden_anios = sorted(df_fut["anio_agrupado"].unique(), key=lambda x: ("+" in x, int(x.replace("+", ""))))
-            piv_3a = df_fut.pivot_table(index="anio_agrupado", columns="plataforma", values="id_oferta", aggfunc="count", fill_value=0).reindex(orden_anios)
-            piv_3a.plot(kind="bar", ax=ax_3a, color=["#1B2838", "#0078F2"])
-            ax_3a.set_title("Casuística 3.A: Futuros por año y plataforma")
-            ax_3a.set_ylabel("Nº de títulos")
-            ax_3a.tick_params(axis="x", rotation=0)
-
-            piv_3b = df_fut.pivot_table(index="plataforma", columns="estado_precio", values="id_oferta", aggfunc="count", fill_value=0)
-            piv_3b_pct = piv_3b.div(piv_3b.sum(axis=1).replace(0, 1), axis=0) * 100.0
-            piv_3b_pct.plot(kind="bar", stacked=True, ax=ax_3b, color=["#27AE60", "#BDC3C7"])
-            ax_3b.set_title("Casuística 3.B: % con precio fijado (> 0 €)")
-            ax_3b.set_ylabel("% de títulos futuros")
-            ax_3b.tick_params(axis="x", rotation=0)
-        else:
-            ax_3a.text(0.5, 0.5, "Sin títulos futuros", ha="center", va="center")
-            ax_3b.text(0.5, 0.5, "Sin datos de precio futuro", ha="center", va="center")
-
-        plt.tight_layout(rect=[0.02, 0.03, 0.98, 0.93])
-        pdf.savefig(fig_3)
-        plt.close(fig_3)
-
-        df_gen_tree = datos.get("df_generos_tree")
-        if df_gen_tree is not None and not df_gen_tree.empty:
-            top_gen = (
-                df_gen_tree.groupby("genero", as_index=False)["n_titulos"]
-                .sum()
-                .sort_values("n_titulos", ascending=False)
-                .head(20)
-                .sort_values("n_titulos", ascending=True)
+    try:
+        with PdfPages(tmp_path) as pdf:
+            fig_portada, ax_p = plt.subplots(figsize=(11.69, 8.27))
+            fig_portada.patch.set_facecolor("white")
+            ax_p.axis("off")
+            ax_p.text(
+                0.5,
+                0.84,
+                "Informe de Estadísticas Globales — Compra Inteligente",
+                ha="center",
+                va="center",
+                fontsize=18,
+                fontweight="bold",
+                color=color_primario,
             )
-            fig_4, ax_4 = plt.subplots(figsize=(11.69, 8.27))
-            ax_4.barh(top_gen["genero"], top_gen["n_titulos"], color="#0078F2")
-            ax_4.set_title("Pestaña 4 — Top 20 Géneros por Número de Títulos (excluyendo 'sin género')")
-            ax_4.set_xlabel("Nº de títulos")
-            plt.tight_layout()
-            pdf.savefig(fig_4)
-            plt.close(fig_4)
+            ax_p.text(
+                0.5,
+                0.77,
+                f"Generado el {datetime.now().strftime('%Y-%m-%d %H:%M:%S')} | Fuente: {ruta_csv.name} | Total registros: {len(df_fuente):,}",
+                ha="center",
+                va="center",
+                fontsize=10.5,
+                color="#444444",
+            )
+            lineas_resumen = [
+                "Resumen general del catálogo (excluyendo 0 € en métricas de precio y sin año en métricas temporales):",
+                f"• Total de ofertas en catálogo: {len(df_fuente):,}",
+                f"• Títulos con precio > 0 €: {len(datos['df_precio_pos']):,}",
+                f"• Títulos en oferta: {len(datos['df_oferta']):,}",
+                f"• Títulos compartidos entre Steam y Epic: {len(datos['df_pares']):,} (comparables > 0 €: {len(datos['df_pares_precio']):,})",
+                f"• Títulos futuros (> {anio_actual}, agrupando {datos['horizonte_plus']}+): {len(datos['df_futuros']):,}",
+                f"• Géneros únicos detectados (excluyendo sin género): {len(datos['generos_disponibles']):,}",
+            ]
+            ax_p.text(0.08, 0.62, "\n".join(lineas_resumen), ha="left", va="top", fontsize=11, linespacing=1.6)
+            pdf.savefig(fig_portada, bbox_inches="tight")
+            plt.close(fig_portada)
 
             _agregar_pagina_tabla(
                 pdf,
-                "Detalle de Géneros por Plataforma",
-                "Número de títulos y precio medio (> 0 €) por género y plataforma",
-                df_gen_tree.sort_values("n_titulos", ascending=False),
+                "Resumen General por Plataforma",
+                "Precios (> 0 €), descuentos, ahorro medio y peso sobre el catálogo total",
+                datos.get("resumen_precios"),
             )
 
-    tmp_path.replace(ruta_pdf)
+            fig_1, (ax_1a, ax_1b) = plt.subplots(1, 2, figsize=(11.69, 8.27))
+            fig_1.patch.set_facecolor("white")
+            fig_1.suptitle("Pestaña 1 — Precios (> 0 €) y Tramos de Descuento", fontsize=14, fontweight="bold", color=color_primario)
+
+            df_1a = datos.get("df_1a_long")
+            if df_1a is not None and not df_1a.empty:
+                piv_1a = df_1a.pivot(index="Plataforma", columns="Métrica", values="Precio (€)")
+                piv_1a.plot(kind="bar", ax=ax_1a, color=[color_steam, color_epic, "#E67E22"])
+                ax_1a.set_title("Casuística 1.A: Precio medio, mediana y moda (€)")
+                ax_1a.set_ylabel("Precio (€)")
+                ax_1a.tick_params(axis="x", rotation=0)
+            else:
+                ax_1a.text(0.5, 0.5, "Sin datos de precios > 0 €", ha="center", va="center")
+                ax_1a.axis("off")
+
+            df_tramos = datos.get("df_tramos_dto")
+            if df_tramos is not None and not df_tramos.empty:
+                piv_1b = df_tramos.pivot_table(
+                    index="plataforma",
+                    columns="tramo_descuento",
+                    values="pct_con_dto",
+                    aggfunc="sum",
+                    fill_value=0.0,
+                )
+                piv_1b.plot(kind="bar", stacked=True, ax=ax_1b)
+                ax_1b.set_title("Casuística 1.B: % sobre títulos con descuento por tramo")
+                ax_1b.set_ylabel("% con descuento")
+                ax_1b.tick_params(axis="x", rotation=0)
+            else:
+                ax_1b.text(0.5, 0.5, "Sin datos de tramos de descuento", ha="center", va="center")
+                ax_1b.axis("off")
+
+            plt.tight_layout(rect=[0.02, 0.03, 0.98, 0.93])
+            pdf.savefig(fig_1, bbox_inches="tight")
+            plt.close(fig_1)
+
+            fig_2, (ax_2a, ax_2b) = plt.subplots(1, 2, figsize=(11.69, 8.27))
+            fig_2.patch.set_facecolor("white")
+            fig_2.suptitle("Pestaña 2 — Mismo Juego en Ambas Plataformas", fontsize=14, fontweight="bold", color=color_primario)
+
+            df_pares_p = datos.get("df_pares_precio")
+            if df_pares_p is not None and not df_pares_p.empty:
+                ax_2a.scatter(df_pares_p["precio_epic"], df_pares_p["precio_steam"], alpha=0.5, s=14, color=color_secundario)
+                max_lim = float(max(df_pares_p["precio_steam"].quantile(0.99), df_pares_p["precio_epic"].quantile(0.99), 60.0))
+                ax_2a.plot([0, max_lim], [0, max_lim], linestyle="--", color="#E74C3C", label="Paridad")
+                ax_2a.set_xlim(0, max_lim)
+                ax_2a.set_ylim(0, max_lim)
+                ax_2a.set_xlabel("Precio en Epic (€)")
+                ax_2a.set_ylabel("Precio en Steam (€)")
+                ax_2a.set_title("Casuística 2.A: Steam vs. Epic (> 0 €)")
+                ax_2a.legend()
+            else:
+                ax_2a.text(0.5, 0.5, "Sin pares comparables", ha="center", va="center")
+                ax_2a.axis("off")
+
+            df_pares = datos.get("df_pares")
+            if df_pares is not None and not df_pares.empty:
+                cont_cruz = df_pares["estado_oferta_cruzada"].value_counts()
+                cont_cruz.plot(kind="barh", ax=ax_2b, color=color_steam)
+                ax_2b.set_title("Casuística 2.B: Estado de oferta cruzada")
+                ax_2b.set_xlabel("Nº de títulos compartidos")
+            else:
+                ax_2b.text(0.5, 0.5, "Sin datos de oferta cruzada", ha="center", va="center")
+                ax_2b.axis("off")
+
+            plt.tight_layout(rect=[0.02, 0.03, 0.98, 0.93])
+            pdf.savefig(fig_2, bbox_inches="tight")
+            plt.close(fig_2)
+
+            fig_3, (ax_3a, ax_3b) = plt.subplots(1, 2, figsize=(11.69, 8.27))
+            fig_3.patch.set_facecolor("white")
+            fig_3.suptitle(f"Pestaña 3 — Juegos Futuros (> {anio_actual})", fontsize=14, fontweight="bold", color=color_primario)
+
+            df_fut = datos.get("df_futuros")
+            if df_fut is not None and not df_fut.empty:
+                orden_anios = sorted(df_fut["anio_agrupado"].unique(), key=lambda x: ("+" in x, int(x.replace("+", ""))))
+                piv_3a = df_fut.pivot_table(
+                    index="anio_agrupado",
+                    columns="plataforma",
+                    values="id_oferta",
+                    aggfunc="count",
+                    fill_value=0,
+                ).reindex(orden_anios)
+                piv_3a.plot(kind="bar", ax=ax_3a, color=[color_steam, color_epic][: len(piv_3a.columns)])
+                ax_3a.set_title("Casuística 3.A: Futuros por año y plataforma")
+                ax_3a.set_ylabel("Nº de títulos")
+                ax_3a.tick_params(axis="x", rotation=0)
+
+                piv_3b = df_fut.pivot_table(
+                    index="plataforma",
+                    columns="estado_precio",
+                    values="id_oferta",
+                    aggfunc="count",
+                    fill_value=0,
+                )
+                piv_3b_pct = piv_3b.div(piv_3b.sum(axis=1).replace(0, 1), axis=0) * 100.0
+                piv_3b_pct.plot(kind="bar", stacked=True, ax=ax_3b, color=["#27AE60", "#BDC3C7"])
+                ax_3b.set_title("Casuística 3.B: % con precio fijado (> 0 €)")
+                ax_3b.set_ylabel("% de títulos futuros")
+                ax_3b.tick_params(axis="x", rotation=0)
+            else:
+                ax_3a.text(0.5, 0.5, "Sin títulos futuros", ha="center", va="center")
+                ax_3a.axis("off")
+                ax_3b.text(0.5, 0.5, "Sin datos de precio futuro", ha="center", va="center")
+                ax_3b.axis("off")
+
+            plt.tight_layout(rect=[0.02, 0.03, 0.98, 0.93])
+            pdf.savefig(fig_3, bbox_inches="tight")
+            plt.close(fig_3)
+
+            df_gen_tree = datos.get("df_generos_tree")
+            if df_gen_tree is not None and not df_gen_tree.empty:
+                top_gen = (
+                    df_gen_tree.groupby("genero", as_index=False)["n_titulos"]
+                    .sum()
+                    .sort_values("n_titulos", ascending=False)
+                    .head(20)
+                    .sort_values("n_titulos", ascending=True)
+                )
+                fig_4, ax_4 = plt.subplots(figsize=(11.69, 8.27))
+                fig_4.patch.set_facecolor("white")
+                ax_4.barh(top_gen["genero"], top_gen["n_titulos"], color=color_secundario)
+                ax_4.set_title("Pestaña 4 — Top 20 Géneros por Número de Títulos (excluyendo 'sin género')")
+                ax_4.set_xlabel("Nº de títulos")
+                plt.tight_layout()
+                pdf.savefig(fig_4, bbox_inches="tight")
+                plt.close(fig_4)
+
+                _agregar_pagina_tabla(
+                    pdf,
+                    "Detalle de Géneros por Plataforma",
+                    "Número de títulos y precio medio (> 0 €) por género y plataforma",
+                    df_gen_tree.sort_values("n_titulos", ascending=False),
+                )
+
+        tmp_path.replace(ruta_pdf)
+    except Exception:
+        plt.close("all")
+        if tmp_path.exists():
+            tmp_path.unlink(missing_ok=True)
+        raise
+
     return ruta_pdf
 
 
