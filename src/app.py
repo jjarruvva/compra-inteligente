@@ -198,7 +198,7 @@ def construir_url_ficha_plataforma(
     titulo: str = "",
 ) -> str:
     """
-    Construye una URL válida para abrir en ventana emergente según la plataforma.
+    Construye una URL válida para abrir en una pestaña nueva según la plataforma.
     """
     plat = (plataforma or "").strip().lower()
     id_ext = (id_externo or "").strip()
@@ -224,38 +224,27 @@ def construir_url_ficha_plataforma(
     return "https://store.steampowered.com/?cc=es"
 
 
-def abrir_ventana_emergente(url: str, nombre_ventana: str = "_blank", ancho: int = 1100, alto: int = 760) -> None:
-    """
-    Intenta abrir la ficha de la tienda en una pestaña o ventana nueva mediante window.open.
-    Incluye siempre un enlace directo visible como respaldo si el navegador bloquea la apertura.
-    """
-    del ancho, alto
+def disparar_apertura_pestana(url: str) -> None:
+    """Intenta abrir la URL en una pestaña nueva vía window.open sin navegar el iframe."""
     url_escapada_js = url.replace("\\", "\\\\").replace("'", "\\'").replace('"', '\\"')
-    nombre_escapado_js = (nombre_ventana or "_blank").replace("'", "\\'")
-    url_escapada_html = html.escape(url, quote=True)
-
-    html_popup = f"""
-    <div style="font-family: sans-serif; font-size: 0.92rem; padding: 6px 10px; background: #EFF6FF; border: 1px solid #93C5FD; border-radius: 6px;">
-        <a id="enlace_ficha_juego" href="{url_escapada_html}" target="_blank" rel="noopener noreferrer" style="font-weight: 600; color: #1D4ED8;">
-            Abrir ficha en la tienda correspondiente ↗
-        </a>
-    </div>
-    <script>
-    (function() {{
-        const targetUrl = "{url_escapada_js}";
-        const winName = "{nombre_escapado_js}";
-        try {{
-            const nuevaVentana = window.open(targetUrl, winName, "noopener,noreferrer");
-            if (nuevaVentana) {{
-                nuevaVentana.focus();
+    components.html(
+        f"""
+        <script>
+        (function() {{
+            const targetUrl = "{url_escapada_js}";
+            try {{
+                const nuevaPestana = window.open(targetUrl, "_blank", "noopener,noreferrer");
+                if (nuevaPestana) {{
+                    nuevaPestana.focus();
+                }}
+            }} catch (e) {{
+                console.error("No se pudo abrir la pestaña nueva:", e);
             }}
-        }} catch (e) {{
-            console.error("No se pudo abrir la ventana/pestaña:", e);
-        }}
-    }})();
-    </script>
-    """
-    components.html(html_popup, height=44)
+        }})();
+        </script>
+        """,
+        height=0,
+    )
 
 
 def _extraer_palabras_genero(df: pd.DataFrame) -> list[str]:
@@ -272,12 +261,6 @@ def _extraer_palabras_genero(df: pd.DataFrame) -> list[str]:
 
 
 def _mascara_proximamente(df: pd.DataFrame) -> pd.Series:
-    """
-    Detecta registros no lanzados / próximos o marcadores equivalentes en Steam y Epic:
-    - Steam: fecha_lanzamiento en {"próximamente", "proximamente", "por confirmarse"}.
-    - Epic: fecha_lanzamiento con año 2099 o posterior a la fecha de referencia (2026-11-30),
-            anio_lanzamiento > 2026, o offer_type_epic == "OTHERS".
-    """
     cond = pd.Series(False, index=df.index)
 
     if "fecha_lanzamiento" in df.columns:
@@ -380,12 +363,6 @@ def alternar_orden(columna: str) -> None:
 
 
 def _formatear_df_renderizado_csv(df_ordenado: pd.DataFrame) -> pd.DataFrame:
-    """
-    Construye un DataFrame con exactamente las columnas y formatos de texto
-    que aparecen renderizados en los resultados de la pantalla para todos los registros.
-    Precios: sin espacio y punto decimal con 2 decimales (ej. 19.99€).
-    Porcentajes: sin espacio y sin decimales (ej. -25%).
-    """
     filas_formateadas: list[dict[str, str]] = []
     for _, fila in df_ordenado.iterrows():
         tit_norm = str(
@@ -428,10 +405,6 @@ def _formatear_df_renderizado_csv(df_ordenado: pd.DataFrame) -> pd.DataFrame:
 
 
 def _guardar_busqueda_csv(df_ordenado: pd.DataFrame, carpeta_data: Path = CARPETA_DATA) -> Path:
-    """
-    Guarda en disco en la carpeta data un CSV con el nombre
-    busqueda_DD-MM-AAAA_HH-MM.csv (reflejando DD-MM-AAAA y HH-MM).
-    """
     carpeta_data.mkdir(parents=True, exist_ok=True)
     ahora = datetime.now()
     nombre_archivo = f"busqueda_{ahora.strftime('%d-%m-%Y')}_{ahora.strftime('%H-%M')}.csv"
@@ -542,6 +515,7 @@ def _seleccionar_titulo_callback(
             "plataforma": plataforma,
             "id_externo": id_externo,
             "url_ficha": url_destino,
+            "disparar_js": True,
         }
 
 
@@ -963,7 +937,6 @@ def _render_panel_estadisticas_rawg(titulo_juego: str) -> None:
 
 
 def _aplicar_fondo_ventana_derecha(modo_estadisticas: bool, modo_opiniones: bool) -> None:
-    """Cambia el color de fondo de la ventana de la derecha a amarillo (estadísticas) o lila (opiniones)."""
     color_fondo = None
     if modo_estadisticas:
         color_fondo = "#FEF08A"
@@ -988,7 +961,6 @@ def _aplicar_fondo_ventana_derecha(modo_estadisticas: bool, modo_opiniones: bool
 
 
 def _aplicar_estado_barra_lateral_estadisticas(ocultar: bool, restaurar_pendiente: bool) -> None:
-    """Controla la ocultación o restauración inmediata de la barra lateral izquierda."""
     if ocultar:
         st.markdown(
             """
@@ -1096,17 +1068,9 @@ def _render_ventana_derecha(df_total: pd.DataFrame, generos_disponibles: list[st
         return
 
     st.title("Compra inteligente")
-    st.write(
-        'Pulsa "estadísticas" para ver las estadísticas globales.'
-    )
-
-    st.write(
-        'Configura los "Filtros" y pulsa "buscar" para ver los resultados.'
-    )
-
-    st.write(
-        'Pulsa "opiniones" para ver las opiniones de un título al pulsar sobre él en los resultados de la búsqueda.'
-    )
+    st.write('Pulsa "estadísticas" para ver las estadísticas globales.')
+    st.write('Configura los "Filtros" y pulsa "buscar" para ver los resultados.')
+    st.write('Pulsa "opiniones" para ver las opiniones de un título al pulsar sobre él en los resultados de la búsqueda.')
 
     if "debe_actualizar_resultados" not in st.session_state:
         st.session_state["debe_actualizar_resultados"] = False
@@ -1223,6 +1187,56 @@ def _render_ventana_derecha(df_total: pd.DataFrame, generos_disponibles: list[st
         "Pulsa en el encabezado de una columna para ordenar o sobre el título para abrir su ficha en la tienda."
     )
 
+    seleccion = st.session_state.get("juego_seleccionado")
+    if seleccion:
+        url_objetivo = seleccion.get("url_ficha") or construir_url_ficha_plataforma(
+            plataforma=seleccion.get("plataforma", ""),
+            id_externo=seleccion.get("id_externo", ""),
+            titulo=seleccion.get("titulo", ""),
+        )
+        if seleccion.get("disparar_js"):
+            disparar_apertura_pestana(url_objetivo)
+            seleccion["disparar_js"] = False
+            st.session_state["juego_seleccionado"] = seleccion
+
+        st.markdown(
+            """
+            <style>
+            .link-ficha-plataforma-marker {
+                display: none;
+            }
+            div:has(.link-ficha-plataforma-marker) + div [data-testid="stLinkButton"] a,
+            div:has(.link-ficha-plataforma-marker) + div a {
+                background-color: #DBEAFE !important;
+                color: #1E40AF !important;
+                border: 1.5px solid #93C5FD !important;
+                font-weight: 600 !important;
+                transition: background-color 0.15s ease, border-color 0.15s ease;
+            }
+            div:has(.link-ficha-plataforma-marker) + div [data-testid="stLinkButton"] a:hover,
+            div:has(.link-ficha-plataforma-marker) + div a:hover {
+                background-color: #BFDBFE !important;
+                color: #1E3A8A !important;
+                border-color: #60A5FA !important;
+            }
+            </style>
+            """,
+            unsafe_allow_html=True,
+        )
+
+        col_link, col_cerrar_link = st.columns([6, 1], vertical_alignment="center")
+        with col_link:
+            st.markdown('<span class="link-ficha-plataforma-marker"></span>', unsafe_allow_html=True)
+            st.link_button(
+                f"Abrir «{seleccion.get('titulo', 'juego')}» en {seleccion.get('plataforma', 'tienda')} (pestaña nueva)",
+                url=url_objetivo,
+                use_container_width=True,
+            )
+        with col_cerrar_link:
+            if st.button("✕", key="btn_ocultar_link_ficha", use_container_width=True):
+                st.session_state["juego_seleccionado"] = None
+                st.rerun()
+
     if modo_opiniones_activo:
         st.markdown(
             """
@@ -1303,16 +1317,6 @@ def _render_ventana_derecha(df_total: pd.DataFrame, generos_disponibles: list[st
         col_dto.markdown(f"-{int(fila['descuento_pct'])}%")
         col_fec.markdown(fec_val)
         col_anio.markdown(anio_val)
-
-    seleccion = st.session_state.get("juego_seleccionado")
-    if seleccion:
-        url_objetivo = seleccion.get("url_ficha") or construir_url_ficha_plataforma(
-            plataforma=seleccion.get("plataforma", ""),
-            id_externo=seleccion.get("id_externo", ""),
-            titulo=seleccion.get("titulo", ""),
-        )
-        abrir_ventana_emergente(url=url_objetivo)
-        st.session_state["juego_seleccionado"] = None
 
 
 def main() -> None:
