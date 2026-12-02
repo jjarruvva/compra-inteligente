@@ -1,0 +1,24 @@
+{
+  "pasadas": {
+    "juegos_fecha_desc": {
+      "start": 0,
+      "completada": false
+    },
+    "juegos_titulo_asc": {
+      "start": 0,
+      "completada": true
+    },
+    "resto_fecha_desc": {
+      "start": 0,
+      "completada": false
+    },
+    "resto_titulo_asc": {
+      "start": 0,
+      "completada": false
+    }
+  },
+  "actualizado_iso": "2026-12-02T07:55:48.433788+00:00",
+  "ultima_descarga_ok": true,
+  "ultima_descarga_ts": 1796197539,
+  "ultima_descarga_iso": "2026-12-02T07:45:39+00:00"
+}
