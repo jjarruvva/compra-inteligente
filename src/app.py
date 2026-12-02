@@ -224,43 +224,38 @@ def construir_url_ficha_plataforma(
     return "https://store.steampowered.com/?cc=es"
 
 
-def abrir_ventana_emergente(url: str, nombre_ventana: str = "ficha_juego_popup", ancho: int = 1100, alto: int = 760) -> None:
+def abrir_ventana_emergente(url: str, nombre_ventana: str = "_blank", ancho: int = 1100, alto: int = 760) -> None:
     """
-    Intenta abrir una ventana emergente (popup) mediante window.open en el navegador del usuario.
-    Si el bloqueador de popups impide window.open, muestra un enlace directo con target='_blank'.
+    Intenta abrir la ficha de la tienda en una pestaña o ventana nueva mediante window.open.
+    Incluye siempre un enlace directo visible como respaldo si el navegador bloquea la apertura.
     """
+    del ancho, alto
     url_escapada_js = url.replace("\\", "\\\\").replace("'", "\\'").replace('"', '\\"')
-    nombre_escapado_js = nombre_ventana.replace("'", "\\'")
+    nombre_escapado_js = (nombre_ventana or "_blank").replace("'", "\\'")
     url_escapada_html = html.escape(url, quote=True)
 
     html_popup = f"""
-    <div style="font-family: sans-serif; font-size: 0.9rem; padding: 4px 0;">
-        <a id="enlace_ficha_juego" href="{url_escapada_html}" target="_blank" rel="noopener noreferrer">
-            Abrir ficha en la tienda correspondiente
+    <div style="font-family: sans-serif; font-size: 0.92rem; padding: 6px 10px; background: #EFF6FF; border: 1px solid #93C5FD; border-radius: 6px;">
+        <a id="enlace_ficha_juego" href="{url_escapada_html}" target="_blank" rel="noopener noreferrer" style="font-weight: 600; color: #1D4ED8;">
+            Abrir ficha en la tienda correspondiente ↗
         </a>
     </div>
     <script>
     (function() {{
         const targetUrl = "{url_escapada_js}";
         const winName = "{nombre_escapado_js}";
-        const width = {ancho};
-        const height = {alto};
-        const left = Math.max(0, Math.floor((window.screen.width - width) / 2));
-        const top = Math.max(0, Math.floor((window.screen.height - height) / 2));
-        const features = `popup=yes,width=${{width}},height=${{height}},left=${{left}},top=${{top}},scrollbars=yes,resizable=yes`;
-
         try {{
-            const popup = window.open(targetUrl, winName, features);
-            if (popup) {{
-                popup.focus();
+            const nuevaVentana = window.open(targetUrl, winName, "noopener,noreferrer");
+            if (nuevaVentana) {{
+                nuevaVentana.focus();
             }}
         }} catch (e) {{
-            console.error("No se pudo abrir la ventana emergente:", e);
+            console.error("No se pudo abrir la ventana/pestaña:", e);
         }}
     }})();
     </script>
     """
-    components.html(html_popup, height=34)
+    components.html(html_popup, height=44)
 
 
 def _extraer_palabras_genero(df: pd.DataFrame) -> list[str]:
@@ -521,10 +516,10 @@ def _seleccionar_titulo_callback(
 ) -> None:
     st.session_state["modo_estadisticas"] = False
     st.session_state["ocultar_sidebar_estadisticas"] = False
-    st.session_state["ocultar_sidebar_busqueda"] = False
     st.session_state["ocultar_sidebar_opiniones"] = False
-    st.session_state["restaurar_sidebar_pendiente"] = True
     if es_opinion:
+        st.session_state["ocultar_sidebar_busqueda"] = False
+        st.session_state["restaurar_sidebar_pendiente"] = True
         st.session_state["modo_opiniones"] = False
         st.session_state["juego_seleccionado"] = None
         st.session_state["opinion_rawg_activa"] = {
@@ -534,6 +529,8 @@ def _seleccionar_titulo_callback(
         }
         st.session_state["scroll_arriba_rawg"] = True
     else:
+        st.session_state["ocultar_sidebar_busqueda"] = True
+        st.session_state["restaurar_sidebar_pendiente"] = False
         st.session_state["opinion_rawg_activa"] = None
         url_destino = construir_url_ficha_plataforma(
             plataforma=plataforma,
