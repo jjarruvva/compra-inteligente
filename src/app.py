@@ -1436,14 +1436,10 @@ def _ejecutar_generacion_informe_pdf() -> None:
         return
     try:
         pdf_bytes, nombre_pdf = _construir_informe_pdf_bytes(ruta_csv=RUTA_DF_TOTAL)
-        ruta_destino = _abrir_dialogo_guardar_local(
-            nombre_sugerido=nombre_pdf,
-            extension=".pdf",
-            descripcion_filtro="Archivos PDF",
-        )
-        if ruta_destino is not None:
-            ruta_destino.parent.mkdir(parents=True, exist_ok=True)
-            ruta_destino.write_bytes(pdf_bytes)
+        st.session_state["descarga_pdf_lista"] = {
+            "bytes": pdf_bytes,
+            "file_name": nombre_pdf,
+        }
     except Exception as exc:
         st.session_state["error_sidebar_accion"] = f"Error al generar el informe PDF: {exc}"
 
@@ -1460,14 +1456,10 @@ def _ejecutar_guardado_busqueda_csv() -> None:
         orden_asc = bool(snap.get("orden_asc", True))
         df_ordenado = ordenar_ofertas(df_filtrado, orden_col, orden_asc)
         csv_bytes, nombre_csv = _construir_csv_bytes(df_ordenado)
-        ruta_destino = _abrir_dialogo_guardar_local(
-            nombre_sugerido=nombre_csv,
-            extension=".csv",
-            descripcion_filtro="Archivos CSV",
-        )
-        if ruta_destino is not None:
-            ruta_destino.parent.mkdir(parents=True, exist_ok=True)
-            ruta_destino.write_bytes(csv_bytes)
+        st.session_state["descarga_csv_lista"] = {
+            "bytes": csv_bytes,
+            "file_name": nombre_csv,
+        }
     except Exception as exc:
         st.session_state["error_sidebar_accion"] = f"Error al preparar el CSV: {exc}"
 
@@ -1976,6 +1968,28 @@ def _render_barra_lateral_completa(generos_ui: list[str]) -> None:
         error_accion = st.session_state.pop("error_sidebar_accion", None)
         if error_accion:
             st.error(error_accion)
+
+        descarga_pdf = st.session_state.get("descarga_pdf_lista")
+        if isinstance(descarga_pdf, dict) and descarga_pdf.get("bytes"):
+            st.download_button(
+                label="Descargar informe PDF",
+                data=descarga_pdf["bytes"],
+                file_name=descarga_pdf["file_name"],
+                mime="application/pdf",
+                use_container_width=True,
+                key="dl_btn_informe_pdf",
+            )
+
+        descarga_csv = st.session_state.get("descarga_csv_lista")
+        if isinstance(descarga_csv, dict) and descarga_csv.get("bytes"):
+            st.download_button(
+                label="Descargar búsqueda CSV",
+                data=descarga_csv["bytes"],
+                file_name=descarga_csv["file_name"],
+                mime="text/csv",
+                use_container_width=True,
+                key="dl_btn_busqueda_csv",
+            )
 
         with st.container(border=True):
             st.markdown('<span class="caja-filtros-marker"></span>', unsafe_allow_html=True)
