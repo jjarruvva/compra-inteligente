@@ -1801,6 +1801,9 @@ def _render_barra_lateral_completa(generos_ui: list[str]) -> None:
             [data-testid="stSidebar"] .stButton,
             [data-testid="stSidebar"] .stButton > div,
             [data-testid="stSidebar"] .stButton button,
+            [data-testid="stSidebar"] .stDownloadButton,
+            [data-testid="stSidebar"] .stDownloadButton > div,
+            [data-testid="stSidebar"] .stDownloadButton button,
             [data-testid="stSidebar"] [data-testid="stBaseButton-primary"],
             [data-testid="stSidebar"] [data-testid="stBaseButton-secondary"] {
                 width: 100% !important;
@@ -1827,6 +1830,11 @@ def _render_barra_lateral_completa(generos_ui: list[str]) -> None:
                 border: 2px solid #EAB308 !important;
                 font-weight: 700 !important;
                 text-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+                white-space: normal !important;
+                word-break: break-word !important;
+                line-height: 1.15 !important;
+                min-height: 2.5rem !important;
+                padding: 0.35rem 0.45rem !important;
             }
             [data-testid="stSidebar"] div:has(.btn-top-amarillo-marker) + div button:hover:not(:disabled) {
                 background-color: #FACC15 !important;
@@ -1842,6 +1850,11 @@ def _render_barra_lateral_completa(generos_ui: list[str]) -> None:
                 color: #FFFFFF !important;
                 border: 2px solid #DC2626 !important;
                 font-weight: 700 !important;
+                white-space: normal !important;
+                word-break: break-word !important;
+                line-height: 1.15 !important;
+                min-height: 2.5rem !important;
+                padding: 0.35rem 0.45rem !important;
             }
             [data-testid="stSidebar"] div:has(.btn-top-rojo-marker) + div button:hover:not(:disabled) {
                 background-color: #DC2626 !important;
@@ -1914,6 +1927,31 @@ def _render_barra_lateral_completa(generos_ui: list[str]) -> None:
             unsafe_allow_html=True,
         )
 
+        pdf_bytes_listo: bytes | str = b""
+        nombre_pdf_listo = f"informe_estadisticas_globales_{datetime.now().strftime('%d-%m-%Y')}.pdf"
+        if modo_estadisticas_activo:
+            try:
+                pdf_bytes_listo, nombre_pdf_listo = _construir_informe_pdf_bytes(ruta_csv=RUTA_DF_TOTAL)
+            except Exception as exc:
+                st.session_state["error_sidebar_accion"] = f"Error al generar el informe PDF: {exc}"
+
+        csv_bytes_listo: bytes | str = b""
+        nombre_csv_listo = (
+            f"busqueda_{datetime.now().strftime('%d-%m-%Y')}_{datetime.now().strftime('%H-%M')}.csv"
+        )
+        if hay_resultados_activos and snap is not None:
+            try:
+                df_snap_res = snap.get("df_resultados")
+                if isinstance(df_snap_res, pd.DataFrame) and len(df_snap_res) > 0:
+                    df_ord_csv = ordenar_ofertas(
+                        df_snap_res,
+                        snap.get("orden_col"),
+                        bool(snap.get("orden_asc", True)),
+                    )
+                    csv_bytes_listo, nombre_csv_listo = _construir_csv_bytes(df_ord_csv)
+            except Exception as exc:
+                st.session_state["error_sidebar_accion"] = f"Error al preparar el CSV: {exc}"
+
         col_top_1, col_top_2, col_top_3 = st.columns(3, vertical_alignment="top")
 
         with col_top_1:
@@ -1925,12 +1963,14 @@ def _render_barra_lateral_completa(generos_ui: list[str]) -> None:
                 on_click=_activar_modo_estadisticas,
             )
             st.markdown('<span class="btn-top-amarillo-marker"></span>', unsafe_allow_html=True)
-            st.button(
-                "informe",
-                key="btn_generar_informe_pdf",
-                disabled=not modo_estadisticas_activo,
+            st.download_button(
+                label="informe",
+                data=pdf_bytes_listo,
+                file_name=nombre_pdf_listo,
+                mime="application/pdf",
+                disabled=not modo_estadisticas_activo or not bool(pdf_bytes_listo),
                 use_container_width=True,
-                on_click=_ejecutar_generacion_informe_pdf,
+                key="btn_generar_informe_pdf",
             )
 
         with col_top_2:
@@ -1942,12 +1982,14 @@ def _render_barra_lateral_completa(generos_ui: list[str]) -> None:
                 on_click=aplicar_filtros_callback,
             )
             st.markdown('<span class="btn-top-rojo-marker"></span>', unsafe_allow_html=True)
-            st.button(
-                "guardar",
-                key="btn_guardar_busqueda_csv",
-                disabled=not hay_resultados_activos,
+            st.download_button(
+                label="guardar",
+                data=csv_bytes_listo,
+                file_name=nombre_csv_listo,
+                mime="text/csv",
+                disabled=not hay_resultados_activos or not bool(csv_bytes_listo),
                 use_container_width=True,
-                on_click=_ejecutar_guardado_busqueda_csv,
+                key="btn_guardar_busqueda_csv",
             )
 
         with col_top_3:
@@ -1968,28 +2010,6 @@ def _render_barra_lateral_completa(generos_ui: list[str]) -> None:
         error_accion = st.session_state.pop("error_sidebar_accion", None)
         if error_accion:
             st.error(error_accion)
-
-        descarga_pdf = st.session_state.get("descarga_pdf_lista")
-        if isinstance(descarga_pdf, dict) and descarga_pdf.get("bytes"):
-            st.download_button(
-                label="Descargar informe PDF",
-                data=descarga_pdf["bytes"],
-                file_name=descarga_pdf["file_name"],
-                mime="application/pdf",
-                use_container_width=True,
-                key="dl_btn_informe_pdf",
-            )
-
-        descarga_csv = st.session_state.get("descarga_csv_lista")
-        if isinstance(descarga_csv, dict) and descarga_csv.get("bytes"):
-            st.download_button(
-                label="Descargar búsqueda CSV",
-                data=descarga_csv["bytes"],
-                file_name=descarga_csv["file_name"],
-                mime="text/csv",
-                use_container_width=True,
-                key="dl_btn_busqueda_csv",
-            )
 
         with st.container(border=True):
             st.markdown('<span class="caja-filtros-marker"></span>', unsafe_allow_html=True)
